@@ -19,7 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 def add_common_arguments(parser):
     """common parameters"""
-    parser.add_argument("--cuda", type=int, default=1, help="CUDA device number to use")
+    parser.add_argument("--cuda", type=int, default=0, help="CUDA device number to use")
     parser.add_argument("--seed", type=int, default=3407, help="Random seed for reproducibility")
     # simply set data_dir to './data' and the project will recursively search for all sub-folders under './data'.
     parser.add_argument("--data_dir", type=str, default="/public/home/houjz/URS_pe/dataset", 
