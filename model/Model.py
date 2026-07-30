@@ -22,6 +22,90 @@ import torch.nn.functional as F
 from model.Model_LIB import *
 from problem.ProblemSet import ProblemSet
 
+
+def _expand_constraint_value(value, reference):
+    if value.ndim == 1:
+        value = value.unsqueeze(-1)
+    return value.expand_as(reference)
+
+
+def _remaining_ratio(current, limit, reference):
+    current = _expand_constraint_value(current, reference)
+    limit = _expand_constraint_value(limit, reference)
+    finite_limit = torch.isfinite(limit) & (limit > 0)
+    safe_limit = torch.where(finite_limit, limit, torch.ones_like(limit))
+    ratio = ((limit - current) / safe_limit).clamp(0.0, 1.0)
+    return torch.where(finite_limit, ratio, torch.zeros_like(ratio))
+
+
+def build_dynamic_constraint_state(state, problem_name):
+    """Build the normalized dynamic constraint state used by the shared CARM."""
+    reference = state.load
+    zero = torch.zeros_like(reference)
+
+    remaining_capacity = state.load.clamp(0.0, 1.0) if "vrp" in problem_name else zero
+    remaining_route_budget = (
+        _remaining_ratio(state.length, state.route_limit, reference)
+        if "l" in problem_name
+        else zero
+    )
+    remaining_time_budget = (
+        _remaining_ratio(state.time, state.time_horizon, reference)
+        if "tw" in problem_name
+        else zero
+    )
+    remaining_op_budget = (
+        _remaining_ratio(
+            state.initial_tour_budget - state.tour_maxlength,
+            state.initial_tour_budget,
+            reference,
+        )
+        if problem_name in ["op", "aop"]
+        else zero
+    )
+    remaining_prize_requirement = (
+        (1.0 - state.collected_prize).clamp(0.0, 1.0)
+        if problem_name in ["pctsp", "spctsp", "apctsp", "aspctsp"]
+        else zero
+    )
+    pending_delivery_ratio = (
+        (state.current_pickup / float(state.pickup_delivery_pair_count)).clamp(0.0, 1.0)
+        if "pd" in problem_name
+        else zero
+    )
+
+    return torch.stack(
+        [
+            remaining_capacity,
+            remaining_route_budget,
+            remaining_time_budget,
+            remaining_op_budget,
+            remaining_prize_requirement,
+            pending_delivery_ratio,
+        ],
+        dim=-1,
+    )
+
+
+class StateAttrFiLMModule(nn.Module):
+    def __init__(self, context_dim=6, embedding_dim=128):
+        super().__init__()
+        self.W_cat = nn.Linear(context_dim + embedding_dim * 2, embedding_dim)
+        self.W_gamma = nn.Linear(context_dim, embedding_dim)
+        self.W_beta = nn.Linear(context_dim, embedding_dim)
+
+        nn.init.zeros_(self.W_gamma.weight)
+        nn.init.zeros_(self.W_gamma.bias)
+        nn.init.zeros_(self.W_beta.weight)
+        nn.init.zeros_(self.W_beta.bias)
+
+    def forward(self, attr, q_first, q_last):
+        context = self.W_cat(torch.cat((q_first, q_last, attr), dim=-1))
+        gamma = self.W_gamma(attr)
+        beta = self.W_beta(attr)
+        return context * (1.0 + gamma) + beta
+
+
 class Model(nn.Module):
 
     def __init__(self, **model_params):
@@ -136,25 +220,12 @@ class Model(nn.Module):
         else:
             encoded_last_node = get_encoding(self.encoded_nodes, state.current_node)
             # shape: (batch, pomo, embedding)
-            if self.problem_name in ['tsp','atsp','pdtsp','apdtsp']:
-                constraint = None
-            elif "vrp" in self.problem_name:
-                constraint = state.load.unsqueeze(-1)
-                # shape: (batch, pomo, 1)
-            elif self.problem_name in ['op']:
-                constraint = (state.tour_maxlength / 4.0).unsqueeze(-1)
-            elif self.problem_name in ['aop']:
-                constraint = state.tour_maxlength.unsqueeze(-1)
-            elif self.problem_name in ['pctsp', 'spctsp','apctsp', 'aspctsp']:
-                constraint = (1.0 - state.collected_prize).unsqueeze(-1)
-            else:
-                raise NotImplementedError(f"problem_name: {self.problem_name} is not implemented!")
-
-
+            dynamic_constraint_state = build_dynamic_constraint_state(state, self.problem_name)
             probs = self.decoder(encoded_last_node,
                                  cur_dist,
+                                 fge_mask=state.visited_ninf_mask,
                                  ninf_mask=state.ninf_mask,
-                                 constraint=constraint)
+                                 dynamic_constraint_state=dynamic_constraint_state)
             # shape: (batch, pomo, problem)
             if self.training:
                 assert self.model_params['eval_type'] == 'sampling', "During training, only sampling is allowed"
@@ -279,23 +350,21 @@ class Decoder(nn.Module):
         hyper_input_dim = 13
         hyper_hidden_embd_dim = 256
         self.embd_dim = hyper_input_dim  
-        self.hyper_output_dim = 5 * self.embd_dim
+        self.hyper_output_dim = 4 * self.embd_dim
 
         self.hyper_fc1 = nn.Linear(hyper_input_dim, hyper_hidden_embd_dim, bias=True)  # problem_type_num -> 256
         self.hyper_fc2 = nn.Linear(hyper_hidden_embd_dim, hyper_hidden_embd_dim, bias=True)  # 256->256
-        self.hyper_fc3 = nn.Linear(hyper_hidden_embd_dim, self.hyper_output_dim, bias=True)  # 256-> 45
+        self.hyper_fc3 = nn.Linear(hyper_hidden_embd_dim, self.hyper_output_dim, bias=True)
 
         self.hyper_Wq_first = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
         self.hyper_Wq_last = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
         self.hyper_Wk = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
         self.hyper_Wv = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
-        self.hyper_Wc = nn.Linear(self.embd_dim, 1 * embedding_dim, bias=False)  # constraints embedding
 
         self.Wq_first_para = None
         self.Wq_last_para = None
         self.Wk_para = None
         self.Wv_para = None
-        self.Wc_para = None
 
         self.k = None  # saved key, for multi-head attention
         self.v = None  # saved value, for multi-head_attention
@@ -307,6 +376,10 @@ class Decoder(nn.Module):
         self.alpha_attn = None  # adaptation bias for attention
         self.alpha_com = None  # adaptation bias for compatibility
         self.logit_clipping = self.model_params['logit_clipping']
+        self.state_attr_carm = StateAttrFiLMModule(
+            context_dim=6,
+            embedding_dim=embedding_dim,
+        )
 
     def assign(self, problem_representation):  # assign->pre_forward->forward
         embedding_dim = self.model_params['embedding_dim']
@@ -320,8 +393,6 @@ class Decoder(nn.Module):
         self.Wq_last_para = self.hyper_Wq_last(mid_embd[self.embd_dim: 2 * self.embd_dim]).reshape(embedding_dim,embedding_dim)
         self.Wk_para = self.hyper_Wk(mid_embd[2 * self.embd_dim: 3 * self.embd_dim]).reshape(embedding_dim,embedding_dim)
         self.Wv_para = self.hyper_Wv(mid_embd[3 * self.embd_dim: 4 * self.embd_dim]).reshape(embedding_dim,embedding_dim)
-        # Note that F.linear execute calculation in the form of xW^T + b, so we need to transpose the weight matrix.
-        self.Wc_para = self.hyper_Wc(mid_embd[4 * self.embd_dim: 5 * self.embd_dim]).reshape(embedding_dim, 1)
 
         self.alpha_attn = self.adaptation_bias_module_attn(problem_representation)
         self.alpha_com = self.adaptation_bias_module_com(problem_representation)
@@ -340,35 +411,40 @@ class Decoder(nn.Module):
         self.q_first = F.linear(encoded_q1, self.Wq_first_para)
         # shape: (batch, head_num, pomo, qkv_dim)
 
-    def forward(self, encoded_last_node, cur_dist,ninf_mask, constraint=None):
+    def forward(self, encoded_last_node, cur_dist, fge_mask, ninf_mask, dynamic_constraint_state):
         # encoded_last_node.shape: (batch, pomo, embedding)
         # ninf_mask.shape: (batch, pomo, problem)
         # cur_dist.shape: (batch, pomo, problem)
-        # constraints.shape: (batch, pomo,x)
+        # dynamic_constraint_state.shape: (batch, pomo, 6)
         cur_dist = distance_normalization(cur_dist, dist_norm_style="sep_max")
         negative_scale_dist = -1 * self.log_scale * cur_dist # smaller value means better
 
         q_last = F.linear(encoded_last_node, self.Wq_last_para)
         # shape: (batch, pomo, embedding)
 
-        if constraint is None:
-            q = self.q_first + q_last
-            # shape: (batch, pomo, embedding_dim)
-        else:
-            constraint_embedded = F.linear(constraint.clone(), self.Wc_para)
-            # shape: (batch, pomo, embedding_dim)
-            q = self.q_first + q_last + constraint_embedded
-            # shape: (batch, pomo, embedding_dim)
+        modulated_context = self.state_attr_carm(
+            dynamic_constraint_state,
+            self.q_first,
+            q_last,
+        )
+        # shape: (batch, pomo, embedding_dim)
 
         #  We use AAFM to replace the multi-head attention
         #######################################################
         alpha_adaptation_bias_attn = self.alpha_attn * negative_scale_dist
-        out_attn = adaptation_attention_free_module(q, self.k, self.v, alpha_adaptation_bias_attn, ninf_mask)
+        out_attn = adaptation_attention_free_module(
+            modulated_context,
+            self.k,
+            self.v,
+            alpha_adaptation_bias_attn,
+            fge_mask,
+        )
         # shape: (batch, pomo, embedding)
+        state_embedding = modulated_context + out_attn
 
         #  Single-Head Attention, for probability calculation
         #######################################################
-        score = torch.matmul(out_attn, self.single_head_key)
+        score = torch.matmul(state_embedding, self.single_head_key)
         # shape: (batch, pomo, problem)
         score_scaled = score / torch.sqrt(torch.tensor(self.model_params['embedding_dim'], dtype=torch.float))
         # shape: (batch, pomo, problem)

@@ -58,12 +58,18 @@ class Step_State:
     # shape: (batch, pomo)
     current_node: torch.Tensor = None
     # shape: (batch, pomo)
+    visited_ninf_mask: torch.Tensor = None
     ninf_mask: torch.Tensor = None
     # shape: (batch, pomo, problem+1)
     finished: torch.Tensor = None
     # shape: (batch, pomo)
     START_NODE: torch.Tensor = None
     time: torch.Tensor = None
+    route_limit: torch.Tensor = None
+    time_horizon: torch.Tensor = None
+    initial_tour_budget: torch.Tensor = None
+    current_pickup: torch.Tensor = None
+    pickup_delivery_pair_count: int = None
 
 class UniVRPEnv:
     """
@@ -159,7 +165,7 @@ class UniVRPEnv:
         self.START_NODE = None
         # shape: (batch, pomo)
         self.length = None
-        self.visited_ninf_flag = None
+        self.visited_ninf_mask = None
         # shape: (batch, pomo, problem+1)
         self.ninf_mask = None
         # shape: (batch, pomo, problem+1)
@@ -305,6 +311,12 @@ class UniVRPEnv:
         self.tw_start = tw_start
         self.tw_end = tw_end
         self.service_time = service_time
+        if self.depot_num > 0:
+            self.time_horizon = self.tw_end[:, :self.depot_num].amax(dim=1, keepdim=True)
+        else:
+            self.time_horizon = torch.full(
+                (self.batch_size, 1), float('inf'), device=self.device
+            )
 
 
     def _get_lib_data(self,lib_data):
@@ -411,7 +423,7 @@ class UniVRPEnv:
         self.current_time = torch.zeros(size=(self.batch_size, self.pomo_size)).to(self.device)
 
         # shape: (batch, pomo)
-        self.visited_ninf_flag = torch.zeros(size=(self.batch_size, self.pomo_size, self.problem_size+self.depot_num))
+        self.visited_ninf_mask = torch.zeros(size=(self.batch_size, self.pomo_size, self.problem_size+self.depot_num))
         # shape: (batch, pomo, problem+1)
         self.ninf_mask = torch.zeros(size=(self.batch_size, self.pomo_size, self.problem_size+self.depot_num))
         # shape: (batch, pomo, problem+1)
@@ -428,6 +440,14 @@ class UniVRPEnv:
 
         self.step_state.batch_size = self.batch_size
         self.step_state.pomo_size = self.pomo_size
+        self.step_state.route_limit = self.route_limit
+        self.step_state.time_horizon = self.time_horizon
+        self.step_state.initial_tour_budget = torch.full(
+            (self.batch_size, 1), self.max_length, device=self.device
+        )
+        self.step_state.current_pickup = self.current_pickup
+        self.step_state.pickup_delivery_pair_count = self.problem_size // 2
+        self.step_state.visited_ninf_mask = self.visited_ninf_mask
 
         #for pdtsp/ pdcvrp
         # The first half (including depot) as True, the latter as False, [1,1...1, 0...0] where 1 is Pick and 0 is Deliver
@@ -474,6 +494,7 @@ class UniVRPEnv:
         self.step_state.load = self.load
         self.step_state.tour_maxlength = self.tour_maxlength
         self.step_state.current_node = self.current_node
+        self.step_state.visited_ninf_mask = self.visited_ninf_mask
         self.step_state.ninf_mask = self.ninf_mask
         self.step_state.finished = self.finished
         self.step_state.length = self.length
@@ -501,10 +522,16 @@ class UniVRPEnv:
         self.current_depot[self.at_the_depot] = selected[self.at_the_depot]
         self.current_route_num[self.at_the_depot] +=1  #第几个环路
 
-        # For PDCVRP
-        self.current_pickup[self.at_the_depot] = 0
-        self.current_pickup[(selected < self.problem_size//2 + self.depot_num) & (selected >= self.depot_num) ] +=1
-        self.current_pickup[(selected >= self.problem_size // 2 + self.depot_num)] -= 1
+        # For pickup-and-delivery problems, track requests that were picked up but not delivered.
+        if 'pd' in self.problem_name:
+            self.current_pickup[self.at_the_depot] = 0
+            pickup_selected = (
+                (selected < self.problem_size // 2 + self.depot_num)
+                & (selected >= self.depot_num)
+            )
+            delivery_selected = selected >= self.problem_size // 2 + self.depot_num
+            self.current_pickup[pickup_selected] += 1
+            self.current_pickup[delivery_selected] -= 1
 
         # capacity_calculate
         ####################################
@@ -567,6 +594,7 @@ class UniVRPEnv:
         # mask register
         self.ninf_mask = mask_fn(self)
         self.ninf_mask = self.process_depot_specially(self.ninf_mask)
+        self.visited_ninf_mask = self.get_fge_mask()
 
         self.step_state.selected_count = self.selected_count
         self.step_state.load = self.load
@@ -576,6 +604,8 @@ class UniVRPEnv:
         self.step_state.length = self.length
         self.step_state.current_node = self.current_node
         self.step_state.current_depot = self.current_depot
+        self.step_state.current_pickup = self.current_pickup
+        self.step_state.visited_ninf_mask = self.visited_ninf_mask
         self.step_state.ninf_mask = self.ninf_mask
         self.step_state.finished = self.finished
 
@@ -703,6 +733,13 @@ class UniVRPEnv:
         # shape: (batch, pomo, problem+1)
 
         return cur_dist
+
+    def get_fge_mask(self):
+        """Mask visited customers while retaining all unvisited candidates for FGE."""
+        mask = mask_visited_nodes(self)
+        if self.depot_num > 0:
+            mask[:, :, :self.depot_num] = 0
+        return mask
 
     #for pctsp/spctsp
     def _get_penalty_travel_distance(self):
