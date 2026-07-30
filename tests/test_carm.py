@@ -129,6 +129,47 @@ class CarmRolloutTests(unittest.TestCase):
         self.assertTrue(torch.isfinite(reward).all())
         self.assertTrue(env.finished.all())
 
+    def test_backpropagates_through_checkpointed_decoder_attention(self):
+        torch.manual_seed(13)
+        model = Model(
+            embedding_dim=16,
+            encoder_layer_num=1,
+            ff_hidden_dim=32,
+            logit_clipping=10,
+            demand_max1=True,
+            eval_type="sampling",
+        )
+        model.train()
+        env = UniVRPEnv()
+        env.load_problems(
+            batch_size=2,
+            problem_name="cvrp",
+            problem_size=6,
+            pomo_size=3,
+            device=torch.device("cpu"),
+            capacity=50,
+        )
+        representation = torch.tensor(
+            get_problem_representations()["cvrp"], dtype=torch.float32
+        )
+        mask_fn = mask_registry.build_combined_mask("cvrp")
+
+        reset_state, _, _ = env.reset()
+        model.decoder.assign(representation)
+        model.pre_forward(reset_state, "cvrp", representation)
+        state, _, done = env.pre_step()
+        log_probabilities = []
+        while not done:
+            selected, probability = model(state, env.get_local_feature())
+            state, _, done = env.step(selected, mask_fn=mask_fn)
+            log_probabilities.append(probability.log())
+
+        torch.stack(log_probabilities).sum().backward()
+
+        for parameter in model.decoder.state_attr_carm.parameters():
+            self.assertIsNotNone(parameter.grad)
+            self.assertTrue(torch.isfinite(parameter.grad).all())
+
 
 if __name__ == "__main__":
     unittest.main()

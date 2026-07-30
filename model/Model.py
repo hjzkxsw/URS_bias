@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 from model.Model_LIB import *
 from problem.ProblemSet import ProblemSet
@@ -432,13 +433,21 @@ class Decoder(nn.Module):
         #  We use AAFM to replace the multi-head attention
         #######################################################
         alpha_adaptation_bias_attn = self.alpha_attn * negative_scale_dist
-        out_attn = adaptation_attention_free_module(
+        attention_args = (
             modulated_context,
             self.k,
             self.v,
             alpha_adaptation_bias_attn,
             fge_mask,
         )
+        if self.training and torch.is_grad_enabled():
+            out_attn = checkpoint(
+                adaptation_attention_free_module,
+                *attention_args,
+                use_reentrant=False,
+            )
+        else:
+            out_attn = adaptation_attention_free_module(*attention_args)
         # shape: (batch, pomo, embedding)
         state_embedding = modulated_context + out_attn
 
