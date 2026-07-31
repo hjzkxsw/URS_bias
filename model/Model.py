@@ -21,7 +21,7 @@ import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
 from model.Model_LIB import *
-from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM
+from problem.ProblemRep import DECODER_HYPER_REPRESENTATION_DIM
 from problem.ProblemSet import ProblemSet
 
 
@@ -349,7 +349,7 @@ class Decoder(nn.Module):
         self.model_params = model_params
         embedding_dim = self.model_params['embedding_dim']
 
-        hyper_input_dim = PROBLEM_REPRESENTATION_DIM
+        hyper_input_dim = DECODER_HYPER_REPRESENTATION_DIM
         hyper_hidden_embd_dim = 256
         self.embd_dim = hyper_input_dim  
         self.hyper_output_dim = 4 * self.embd_dim
@@ -383,10 +383,10 @@ class Decoder(nn.Module):
             embedding_dim=embedding_dim,
         )
 
-    def assign(self, problem_representation):  # assign->pre_forward->forward
+    def assign(self, problem_representation, decoder_hyper_representation):  # assign->pre_forward->forward
         embedding_dim = self.model_params['embedding_dim']
 
-        hyper_embd = self.hyper_fc1(problem_representation)
+        hyper_embd = self.hyper_fc1(decoder_hyper_representation)
         hyper_embd = self.hyper_fc2(hyper_embd)
         mid_embd = self.hyper_fc3(hyper_embd)
         # mid_embd.shape: (hyper_output_dim,)

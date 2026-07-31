@@ -23,7 +23,7 @@ from logging import getLogger
 from env.UniVRPEnv import UniVRPEnv
 from model.Model import Model
 
-from problem.ProblemRep import get_problem_representations
+from problem.ProblemRep import get_decoder_hyper_representations, get_problem_representations
 from problem.ProblemSet import ProblemSet
 
 from data.DataFinder import DataFinder
@@ -51,6 +51,7 @@ class Tester:
         self.logger.info("{0} problems for testing: {1}".format(len(self.test_problem_list), self.test_problem_list))
         
         self.problem_representation_set = get_problem_representations()
+        self.decoder_hyper_representation_set = get_decoder_hyper_representations()
         unknown_problems = [p for p in self.test_problem_list if p not in self.problem_representation_set]
         if unknown_problems:
             raise ValueError(f"Unknown problem names: {unknown_problems}")
@@ -88,6 +89,10 @@ class Tester:
         self.problem_representation_tensor = {
             name: torch.tensor(rep, dtype=torch.float32, device=self.device)
             for name, rep in self.problem_representation_set.items()
+        }
+        self.decoder_hyper_representation_tensor = {
+            name: torch.tensor(rep, dtype=torch.float32, device=self.device)
+            for name, rep in self.decoder_hyper_representation_set.items()
         }
         
         # find the data paths for testing; datasets are loaded lazily per task in run().
@@ -207,6 +212,7 @@ class Tester:
         aug_score = AverageMeter()
 
         problem_representation = self.problem_representation_tensor[problem_name]
+        decoder_hyper_representation = self.decoder_hyper_representation_tensor[problem_name]
         tested_episodes = 0
         
         if batch_size is None:
@@ -227,7 +233,7 @@ class Tester:
                                        device=self.device)
                 reset_state, _, _ = self.env.reset()
 
-                self.model.decoder.assign(problem_representation)
+                self.model.decoder.assign(problem_representation, decoder_hyper_representation)
                 self.model.pre_forward(reset_state, problem_name, problem_representation)
 
                 # POMO Rollout

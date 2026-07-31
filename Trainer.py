@@ -26,7 +26,7 @@ from env.UniVRPEnv import UniVRPEnv
 
 from model.Model import Model
 
-from problem.ProblemRep import get_problem_representations
+from problem.ProblemRep import get_decoder_hyper_representations, get_problem_representations
 
 from data.DataFinder import DataFinder
 from data.DataReader import get_saved_data
@@ -93,6 +93,7 @@ class Trainer:
         self.logger.info("Training objective: preference optimization (alpha={})".format(self.po_alpha))
 
         self.problem_representation_set = get_problem_representations()
+        self.decoder_hyper_representation_set = get_decoder_hyper_representations()
         unknown_problems = [p for p in self.validation_problem_list if p not in self.problem_representation_set]
         if unknown_problems:
             raise ValueError(f"Unknown problem names: {unknown_problems}")
@@ -139,6 +140,10 @@ class Trainer:
         self.problem_representation_tensor = {
             name: torch.tensor(rep, dtype=torch.float32, device=self.device)
             for name, rep in self.problem_representation_set.items()
+        }
+        self.decoder_hyper_representation_tensor = {
+            name: torch.tensor(rep, dtype=torch.float32, device=self.device)
+            for name, rep in self.decoder_hyper_representation_set.items()
         }
 
         # load the data for validation, including saved_data and oracle_score, for each problem type and scale
@@ -301,6 +306,7 @@ class Trainer:
         # Build combined mask function for the specific problem
         mask_fn = mask_registry.build_combined_mask(problem_name)
         problem_representation = self.problem_representation_tensor[problem_name]
+        decoder_hyper_representation = self.decoder_hyper_representation_tensor[problem_name]
 
         pomo_size = problem_size
         self.env.load_problems(batch_size=batch_size,
@@ -313,7 +319,7 @@ class Trainer:
         pomo_size = self.env.pomo_size
 
         reset_state, _, _ = self.env.reset()
-        self.model.decoder.assign(problem_representation)
+        self.model.decoder.assign(problem_representation, decoder_hyper_representation)
         self.model.pre_forward(reset_state, problem_name, problem_representation)
         prob_list = torch.zeros(size=(batch_size, pomo_size, 0))
         # shape: (batch, pomo, 0~problem)
@@ -363,6 +369,7 @@ class Trainer:
         # Build combined mask function for the specific problem
         mask_fn = mask_registry.build_combined_mask(problem_name)
         problem_representation = self.problem_representation_tensor[problem_name]
+        decoder_hyper_representation = self.decoder_hyper_representation_tensor[problem_name]
 
         tested_episodes = 0
         if batch_size is None:
@@ -382,7 +389,7 @@ class Trainer:
                                        device=self.device)
                 reset_state, _, _ = self.env.reset()
 
-                self.model.decoder.assign(problem_representation)
+                self.model.decoder.assign(problem_representation, decoder_hyper_representation)
                 self.model.pre_forward(reset_state, problem_name, problem_representation)
 
                 # POMO Rollout

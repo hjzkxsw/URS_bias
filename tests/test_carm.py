@@ -7,16 +7,32 @@ from env.UniVRPEnv import UniVRPEnv
 from env.mask.capacity_constraint_mask import capacity_constraint_mask
 from env.mask.mask_registry import mask_registry
 from model.Model import Model, StateAttrFiLMModule, build_dynamic_constraint_state
-from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM, get_problem_representations
+from problem.ProblemRep import (
+    DECODER_HYPER_REPRESENTATION_DIM,
+    PROBLEM_REPRESENTATION_DIM,
+    get_decoder_hyper_representations,
+    get_problem_representations,
+)
 
 
 class ProblemRepresentationTests(unittest.TestCase):
-    def test_uses_two_structural_bits_for_static_conditioning(self):
+    def test_keeps_thirteen_static_bits_for_bias_conditioning(self):
         representations = get_problem_representations()
 
         self.assertEqual(len(representations), 110)
         self.assertTrue(
             all(len(rep) == PROBLEM_REPRESENTATION_DIM for rep in representations.values())
+        )
+        self.assertEqual(PROBLEM_REPRESENTATION_DIM, 13)
+        self.assertEqual(representations["tsp"], [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(representations["cvrp"], [0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0])
+
+    def test_uses_two_structural_bits_for_decoder_hypernetwork(self):
+        representations = get_decoder_hyper_representations()
+
+        self.assertEqual(len(representations), 110)
+        self.assertTrue(
+            all(len(rep) == DECODER_HYPER_REPRESENTATION_DIM for rep in representations.values())
         )
         self.assertEqual(representations["tsp"], [0, 0])
         self.assertEqual(representations["atsp"], [1, 0])
@@ -130,10 +146,13 @@ class CarmRolloutTests(unittest.TestCase):
         representation = torch.tensor(
             get_problem_representations()["cvrp"], dtype=torch.float32
         )
+        decoder_hyper_representation = torch.tensor(
+            get_decoder_hyper_representations()["cvrp"], dtype=torch.float32
+        )
         mask_fn = mask_registry.build_combined_mask("cvrp")
 
         reset_state, _, _ = env.reset()
-        model.decoder.assign(representation)
+        model.decoder.assign(representation, decoder_hyper_representation)
         model.pre_forward(reset_state, "cvrp", representation)
         state, reward, done = env.pre_step()
         while not done:
@@ -166,10 +185,13 @@ class CarmRolloutTests(unittest.TestCase):
         representation = torch.tensor(
             get_problem_representations()["cvrp"], dtype=torch.float32
         )
+        decoder_hyper_representation = torch.tensor(
+            get_decoder_hyper_representations()["cvrp"], dtype=torch.float32
+        )
         mask_fn = mask_registry.build_combined_mask("cvrp")
 
         reset_state, _, _ = env.reset()
-        model.decoder.assign(representation)
+        model.decoder.assign(representation, decoder_hyper_representation)
         model.pre_forward(reset_state, "cvrp", representation)
         state, _, done = env.pre_step()
         log_probabilities = []
