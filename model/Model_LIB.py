@@ -25,6 +25,7 @@ import numpy as np
 import torch
 from torch import nn, Tensor
 import torch.nn.functional as F
+from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM
 from problem.ProblemSet import ProblemSet
 
 def get_encoding(encoded_nodes, node_index_to_pick):
@@ -297,12 +298,11 @@ class Adaptation_Bias_Module(nn.Module):
     def __init__(self, **model_params):
         super().__init__()
         embedding_dim = model_params['embedding_dim']
-        self.W1 = nn.Linear(13, embedding_dim)
+        self.W1 = nn.Linear(PROBLEM_REPRESENTATION_DIM, embedding_dim)
         self.W2 = nn.Linear(embedding_dim, 1)
 
     def forward(self, problem_representation):
-        # input.shape: (8,)
-        # bias >= 1, because we find it is helpful for obtaining better coverage behavior in our experiments.
+        # input.shape: (PROBLEM_REPRESENTATION_DIM,)
         return F.relu(self.W2(self.W1(problem_representation)))
 
 

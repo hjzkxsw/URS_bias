@@ -7,7 +7,21 @@ from env.UniVRPEnv import UniVRPEnv
 from env.mask.capacity_constraint_mask import capacity_constraint_mask
 from env.mask.mask_registry import mask_registry
 from model.Model import Model, StateAttrFiLMModule, build_dynamic_constraint_state
-from problem.ProblemRep import get_problem_representations
+from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM, get_problem_representations
+
+
+class ProblemRepresentationTests(unittest.TestCase):
+    def test_uses_two_structural_bits_for_static_conditioning(self):
+        representations = get_problem_representations()
+
+        self.assertEqual(len(representations), 110)
+        self.assertTrue(
+            all(len(rep) == PROBLEM_REPRESENTATION_DIM for rep in representations.values())
+        )
+        self.assertEqual(representations["tsp"], [0, 0])
+        self.assertEqual(representations["atsp"], [1, 0])
+        self.assertEqual(representations["cvrp"], [0, 1])
+        self.assertEqual(representations["acvrp"], [1, 1])
 
 
 class DynamicConstraintStateTests(unittest.TestCase):
