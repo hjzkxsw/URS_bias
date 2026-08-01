@@ -186,6 +186,15 @@ class Trainer:
             #########################################################################
             # Train
             #########################################################################
+            use_decoder_checkpointing = epoch <= 10
+            self.model.set_decoder_attention_checkpointing(use_decoder_checkpointing)
+            self.logger.info(
+                "Epoch {:4d}: Decoder attention checkpointing: {}".format(
+                    epoch,
+                    "enabled" if use_decoder_checkpointing else "disabled",
+                )
+            )
+
             if epoch in self.lr_decay_epoch:
                 for param_group in self.optimizer.param_groups:
                     param_group["lr"] = param_group["lr"] * 0.1 # 1e-5

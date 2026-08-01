@@ -130,6 +130,9 @@ class Model(nn.Module):
     def set_decoder_type(self,decoder_type):
         self.model_params['eval_type'] = decoder_type
 
+    def set_decoder_attention_checkpointing(self, enabled):
+        self.decoder.use_attention_checkpointing = enabled
+
     def pre_forward(self, reset_state, problem_name,problem_representation):
 
         self.problem_name = problem_name
@@ -377,6 +380,7 @@ class Decoder(nn.Module):
         self.alpha_attn = None  # adaptation bias for attention
         self.alpha_com = None  # adaptation bias for compatibility
         self.logit_clipping = self.model_params['logit_clipping']
+        self.use_attention_checkpointing = True
         self.state_attr_carm = StateAttrFiLMModule(
             context_dim=6,
             embedding_dim=embedding_dim,
@@ -440,7 +444,7 @@ class Decoder(nn.Module):
             alpha_adaptation_bias_attn,
             fge_mask,
         )
-        if self.training and torch.is_grad_enabled():
+        if self.training and torch.is_grad_enabled() and self.use_attention_checkpointing:
             out_attn = checkpoint(
                 adaptation_attention_free_module,
                 *attention_args,
