@@ -37,7 +37,13 @@ from utils.utils import *
 from env.mask.mask_registry import mask_registry
 
 
-def preference_optimization_loss(reward, trajectory_log_prob, alpha):
+def preference_optimization_loss(
+    reward,
+    trajectory_log_prob,
+    alpha,
+    confidence_weighting=True,
+    confidence_clip=2.0,
+):
     """Bradley-Terry preference loss over POMO routes from each instance."""
     if reward.ndim != 2 or trajectory_log_prob.ndim != 2:
         raise ValueError("reward and trajectory_log_prob must both have shape (batch, pomo)")
@@ -48,14 +54,26 @@ def preference_optimization_loss(reward, trajectory_log_prob, alpha):
         )
     if alpha <= 0:
         raise ValueError(f"PO alpha must be positive, got {alpha}")
+    if confidence_weighting and confidence_clip is not None and confidence_clip <= 0:
+        raise ValueError(f"PO confidence clip must be positive, got {confidence_clip}")
 
     centered_reward = reward - reward.mean(dim=1, keepdim=True)
+    reward_diff = centered_reward.unsqueeze(2) - centered_reward.unsqueeze(1)
     preference_labels = (
-        centered_reward.unsqueeze(2) > centered_reward.unsqueeze(1)
+        reward_diff > 0
     ).to(dtype=trajectory_log_prob.dtype)
-    pairwise_logits = alpha * (
-        trajectory_log_prob.unsqueeze(2) - trajectory_log_prob.unsqueeze(1)
-    )
+    log_prob_diff = trajectory_log_prob.unsqueeze(2) - trajectory_log_prob.unsqueeze(1)
+
+    if confidence_weighting:
+        confidence = reward_diff.detach().abs()
+        positive_pair_count = (confidence > 0).to(confidence.dtype).sum().clamp_min(1.0)
+        mean_confidence = confidence.sum() / positive_pair_count
+        confidence = confidence / mean_confidence.clamp_min(1e-6)
+        if confidence_clip is not None:
+            confidence = confidence.clamp(max=confidence_clip)
+        log_prob_diff = confidence * log_prob_diff
+
+    pairwise_logits = alpha * log_prob_diff
 
     return -(preference_labels * F.logsigmoid(pairwise_logits)).mean()
 
@@ -73,6 +91,9 @@ class Trainer:
         self.optimizer_params = optimizer_params
         self.trainer_params = trainer_params
         self.po_alpha = trainer_params['po_alpha']
+        self.po_confidence_weighting = trainer_params.get('po_confidence_weighting', True)
+        self.po_confidence_clip = trainer_params.get('po_confidence_clip', 2.0)
+        self.po_entropy_coef = trainer_params.get('po_entropy_coef', 0.0)
         
         # result folder, logger
         self.logger = getLogger(name='trainer')
@@ -90,7 +111,15 @@ class Trainer:
 
         self.logger.info("{} problems for training: {}".format(len(self.train_problem_list), self.train_problem_list))
         self.logger.info("{} problems for validation: {}".format(len(self.validation_problem_list), self.validation_problem_list))
-        self.logger.info("Training objective: preference optimization (alpha={})".format(self.po_alpha))
+        self.logger.info(
+            "Training objective: preference optimization "
+            "(alpha={}, confidence_weighting={}, confidence_clip={}, entropy_coef={})".format(
+                self.po_alpha,
+                self.po_confidence_weighting,
+                self.po_confidence_clip,
+                self.po_entropy_coef,
+            )
+        )
 
         self.problem_representation_set = get_problem_representations()
         unknown_problems = [p for p in self.validation_problem_list if p not in self.problem_representation_set]
@@ -321,10 +350,13 @@ class Trainer:
         # POMO Rollout
         ###############################################
         state, reward, done = self.env.pre_step()
+        entropy_list = []
         while not done:
             cur_dist = self.env.get_local_feature()
             selected, prob = self.model(state,cur_dist)
             # shape: (batch, pomo)
+            if self.po_entropy_coef > 0 and self.model.decoder.last_entropy is not None:
+                entropy_list.append(self.model.decoder.last_entropy)
             state, reward, done = self.env.step(selected,mask_fn=mask_fn)
             prob_list = torch.cat((prob_list, prob[:, :, None]), dim=2)
 
@@ -337,7 +369,12 @@ class Trainer:
             reward=reward,
             trajectory_log_prob=log_prob,
             alpha=self.po_alpha,
+            confidence_weighting=self.po_confidence_weighting,
+            confidence_clip=self.po_confidence_clip,
         )
+        if self.po_entropy_coef > 0 and entropy_list:
+            entropy_mean = torch.stack(entropy_list, dim=0).mean()
+            loss_mean = loss_mean - self.po_entropy_coef * entropy_mean
 
         # Score
         ###############################################

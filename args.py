@@ -62,6 +62,12 @@ def add_training_arguments(parser):
     parser.add_argument("--model_save_interval", type=int, default=1, help="Interval (in epochs) for saving the model during training")
     parser.add_argument("--po_alpha", type=float, default=0.03,
                         help="Temperature coefficient for the Bradley-Terry preference optimization loss")
+    parser.add_argument("--disable_po_confidence_weighting", action="store_true",
+                        help="Disable reward-difference confidence weighting in the PO loss")
+    parser.add_argument("--po_confidence_clip", type=float, default=2.0,
+                        help="Maximum normalized reward-difference confidence weight for PO pairs")
+    parser.add_argument("--po_entropy_coef", type=float, default=0.0,
+                        help="Entropy regularization coefficient for PO training; 0 disables it")
     parser.add_argument("--add_training_problems", type=str, nargs='+', default=None,
                         help="Additional training problems to include, if None, only the predefined training problems are used.")
 

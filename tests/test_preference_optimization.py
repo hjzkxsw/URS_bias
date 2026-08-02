@@ -35,6 +35,53 @@ class PreferenceOptimizationLossTests(unittest.TestCase):
 
         torch.testing.assert_close(original, scaled)
 
+    def test_can_disable_confidence_weighting(self):
+        rewards = torch.tensor([[3.0, 2.0, 1.0]])
+        log_probs = torch.tensor([[-1.0, -2.0, -3.0]])
+
+        basic = preference_optimization_loss(
+            rewards,
+            log_probs,
+            alpha=0.03,
+            confidence_weighting=False,
+        )
+        weighted = preference_optimization_loss(
+            rewards,
+            log_probs,
+            alpha=0.03,
+            confidence_weighting=True,
+        )
+
+        self.assertNotAlmostEqual(basic.item(), weighted.item())
+
+    def test_confidence_weighting_reduces_near_tie_gradient(self):
+        rewards = torch.tensor([[3.0, 2.95, 1.0]])
+        weighted_log_probs = torch.zeros((1, 3), requires_grad=True)
+        basic_log_probs = torch.zeros((1, 3), requires_grad=True)
+
+        weighted = preference_optimization_loss(
+            rewards,
+            weighted_log_probs,
+            alpha=1.0,
+            confidence_weighting=True,
+        )
+        basic = preference_optimization_loss(
+            rewards,
+            basic_log_probs,
+            alpha=1.0,
+            confidence_weighting=False,
+        )
+        weighted.backward()
+        basic.backward()
+
+        weighted_near_tie_grad = (
+            weighted_log_probs.grad[0, 0] - weighted_log_probs.grad[0, 1]
+        ).abs()
+        basic_near_tie_grad = (
+            basic_log_probs.grad[0, 0] - basic_log_probs.grad[0, 1]
+        ).abs()
+        self.assertLess(weighted_near_tie_grad.item(), basic_near_tie_grad.item())
+
 
 if __name__ == "__main__":
     unittest.main()

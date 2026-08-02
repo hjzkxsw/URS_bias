@@ -98,6 +98,7 @@ class Model(nn.Module):
     def forward(self, state,cur_dist):
         batch_size = state.batch_size
         pomo_size = state.pomo_size
+        self.decoder.last_entropy = None
         if state.selected_count == 0:  # First Move, depot
             if self.problem_name in ProblemSet.get(excluded="md") and self.problem_name not in ['tsp','atsp']:  # For problem with single depot, we only select the depot node as the first Move
                 # For problem with one depot, we need to select the depot node first
@@ -307,6 +308,7 @@ class Decoder(nn.Module):
         self.alpha_attn = None  # adaptation bias for attention
         self.alpha_com = None  # adaptation bias for compatibility
         self.logit_clipping = self.model_params['logit_clipping']
+        self.last_entropy = None
 
     def assign(self, problem_representation):  # assign->pre_forward->forward
         embedding_dim = self.model_params['embedding_dim']
@@ -382,6 +384,8 @@ class Decoder(nn.Module):
 
         probs = F.softmax(score_masked, dim=-1)
         # shape: (batch, pomo, problem)
+        probs_safe = probs.clamp_min(1e-12)
+        self.last_entropy = -(probs_safe * probs_safe.log()).sum(dim=-1)
 
         return probs
 
