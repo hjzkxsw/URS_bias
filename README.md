@@ -7,7 +7,7 @@ This repository contains the official implementation of [**URS: A Unified Neural
 ## ✨ What You Can Do
 
 - 🤗 `One-click evaluation of multiple VRP variants` (up to 110) via the provided generalist checkpoint.
-- 🤗 Evaluate specialist checkpoints trained for the 11 training problems.
+- 🤗 Evaluate problem-specific specialist checkpoints.
 - 🤗 Evaluate on TSPLIB and CVRPLIB benchmark instances.
 - 🤗 With our unified framework, you can seamlessly train from scratch:
   - A **generalist model** capable of handling 110 diverse tasks.
@@ -63,7 +63,7 @@ openpyxl
 
 ## 💾 Data and Checkpoints
 
-**Pretrained models:** download one unified checkpoint and eleven specialist checkpoints from [Google Drive](https://drive.google.com/drive/folders/11d_Ot9hMOeDRAENP9XtgH_H3n1UhvYHO?usp=sharing) and place them in `./pretrained/`
+**Pretrained models:** download one unified checkpoint and specialist checkpoints from [Google Drive](https://drive.google.com/drive/folders/11d_Ot9hMOeDRAENP9XtgH_H3n1UhvYHO?usp=sharing) and place them in `./pretrained/`
 
 **Datasets:** download the test sets for the evaluated problems and benchmark datasets from [Google Drive](https://drive.google.com/drive/folders/1Ptj4a78kZUITdvp7DW3tPw5D0o9wHne5?usp=sharing) and place datasets in `./dataset/`
 
@@ -151,10 +151,10 @@ Training data is generated on the fly for supported training problems. Validatio
 python train.py --training_epochs 500 --batches_per_epoch 2000 --batch_size 128 --problem_size 100 --validation_scale 100
 ```
 
-Train with additional problems:
+The default training set contains 12 problems, including `acvrpbtw` for asymmetric backhaul/time-window exposure. Train with additional problems beyond the default set:
 
 ```bash
-python train.py --add_training_problems acvrpbtw --validation_problem_set train_problem_list
+python train.py --add_training_problems acvrptw --validation_problem_set train_problem_list
 ```
 
 ## 💡 Notes and Troubleshooting

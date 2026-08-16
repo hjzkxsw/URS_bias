@@ -101,8 +101,8 @@ class ProblemSet:
         * Total evaluated problems (110) -> `all_evaluated_list`
 
     2. Based on training:
-        * Training problems (11) -> `train_problem_list`
-        * Zero-shot testing problems (99) -> `zero_shot_list`
+        * Training problems (12) -> `train_problem_list`
+        * Zero-shot testing problems (98) -> `zero_shot_list`
 
     3. Based on symmetry:
         * Symmetric problems (55) -> `symmetric_list`
@@ -133,12 +133,13 @@ class ProblemSet:
         ])
 
     '''
-    11 training tasks are selected by adhering to the principle of minimal redundancy and strictly align with existing work on CVRP variant selection (e.g., MVMoE and ReLD): 
+    12 training tasks are selected by adhering to the principle of minimal redundancy and strictly align with existing work on CVRP variant selection (e.g., MVMoE and ReLD): 
     Most features in UDR appear in at least two training problems, helping prevent URS from overfitting to a single problem. 
     The only exception is the Penalty attribute, as there is structural similarity between the seen PCTSP and unseen SPCTSP.
+    ACVRPBTW is included to expose one asymmetric variant with backhaul and time-window constraints for PO training.
     '''
     train_problem_list: ClassVar[List[str]] = sort_by_name_length([
-        'atsp', 'acvrp', 'tsp', 'op', 'pctsp', 'cvrp', 'cvrpb', 'cvrptw', 'ocvrp', 'ocvrptw', 'pdtsp'
+        'atsp', 'acvrp', 'tsp', 'op', 'pctsp', 'cvrp', 'cvrpb', 'cvrptw', 'ocvrp', 'ocvrptw', 'pdtsp', 'acvrpbtw'
         ])
     
     # all evaluated problems, totaling 110 problems.
