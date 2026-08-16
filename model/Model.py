@@ -21,6 +21,7 @@ import torch.nn.functional as F
 
 from model.Model_LIB import *
 from problem.ProblemSet import ProblemSet
+from problem.ProblemRep import get_problem_representation_dim
 
 class Model(nn.Module):
 
@@ -276,7 +277,7 @@ class Decoder(nn.Module):
         self.model_params = model_params
         embedding_dim = self.model_params['embedding_dim']
 
-        hyper_input_dim = self.model_params.get('problem_rep_dim', 2)
+        hyper_input_dim = self.model_params.get('problem_rep_dim', get_problem_representation_dim())
         hyper_hidden_embd_dim = 256
         self.embd_dim = hyper_input_dim  
         self.hyper_output_dim = 5 * self.embd_dim

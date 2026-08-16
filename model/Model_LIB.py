@@ -26,6 +26,7 @@ import torch
 from torch import nn, Tensor
 import torch.nn.functional as F
 from problem.ProblemSet import ProblemSet
+from problem.ProblemRep import get_problem_representation_dim
 
 def get_encoding(encoded_nodes, node_index_to_pick):
     # encoded_nodes.shape: (batch, problem, embedding)
@@ -297,7 +298,7 @@ class Adaptation_Bias_Module(nn.Module):
     def __init__(self, **model_params):
         super().__init__()
         embedding_dim = model_params['embedding_dim']
-        problem_rep_dim = model_params.get('problem_rep_dim', 2)
+        problem_rep_dim = model_params.get('problem_rep_dim', get_problem_representation_dim())
         self.W1 = nn.Linear(problem_rep_dim, embedding_dim)
         self.W2 = nn.Linear(embedding_dim, 1)
 
