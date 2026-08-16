@@ -297,11 +297,12 @@ class Adaptation_Bias_Module(nn.Module):
     def __init__(self, **model_params):
         super().__init__()
         embedding_dim = model_params['embedding_dim']
-        self.W1 = nn.Linear(13, embedding_dim)
+        problem_rep_dim = model_params.get('problem_rep_dim', 2)
+        self.W1 = nn.Linear(problem_rep_dim, embedding_dim)
         self.W2 = nn.Linear(embedding_dim, 1)
 
     def forward(self, problem_representation):
-        # input.shape: (8,)
+        # input.shape: (problem_rep_dim,)
         # bias >= 1, because we find it is helpful for obtaining better coverage behavior in our experiments.
         return F.relu(self.W2(self.W1(problem_representation)))
 
