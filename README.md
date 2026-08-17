@@ -157,6 +157,8 @@ The default training set contains 12 problems, including `acvrpbtw` for asymmetr
 python train.py --add_training_problems acvrptw --validation_problem_set train_problem_list
 ```
 
+Decoder conditioning defaults to `--decoder_conditioning wdad`, which uses a shared decoder weight backbone plus mean-pooled active attribute adapters. To reproduce older hypernetwork checkpoints, pass `--decoder_conditioning hyper` during training and evaluation.
+
 ## 💡 Notes and Troubleshooting
 
 - If `--test_episodes` and `--test_scale_list` have different lengths, `test.py` raises a `ValueError`.

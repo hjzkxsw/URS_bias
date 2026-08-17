@@ -68,6 +68,7 @@ if __name__ == "__main__":
         'logit_clipping': args.logit_clipping,
         'demand_max1': not args.no_demand_max1,
         'eval_type': args.eval_type,
+        'decoder_conditioning': args.decoder_conditioning,
     }
 
     optimizer_params = {
@@ -115,7 +116,7 @@ if __name__ == "__main__":
     demand_max_str = 'demand_max1' if model_params['demand_max1'] else 'no_demand_max1'
     train_tasks_len = len(args.train_problem_list)
     validation_tasks_len = len(args.validation_problem_list)
-    file_str = f"PO{args.po_alpha}_{demand_max_str}_T{train_tasks_len}V{validation_tasks_len}_epoch{args.training_epochs}_bs{args.batch_size}_batch{args.batches_per_epoch}"
+    file_str = f"PO{args.po_alpha}_{args.decoder_conditioning}_{demand_max_str}_T{train_tasks_len}V{validation_tasks_len}_epoch{args.training_epochs}_bs{args.batch_size}_batch{args.batches_per_epoch}"
 
     logger_params = {
         'log_file': {

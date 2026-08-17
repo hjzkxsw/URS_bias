@@ -91,6 +91,7 @@ if __name__ == "__main__":
         'logit_clipping': args.logit_clipping,
         'demand_max1': not args.no_demand_max1,
         'eval_type': args.eval_type,
+        'decoder_conditioning': args.decoder_conditioning,
     }
 
     tester_params = {
@@ -115,7 +116,7 @@ if __name__ == "__main__":
     else:
         scale_range_str = f"range{min(args.test_scale_list)}_{max(args.test_scale_list)}"
     
-    file_str = f"{is_aug}_{log_flag}_{model}_{test_problem_len}tasks_{scale_range_str}"
+    file_str = f"{is_aug}_{args.decoder_conditioning}_{log_flag}_{model}_{test_problem_len}tasks_{scale_range_str}"
 
     logger_params = {
         'log_file': {

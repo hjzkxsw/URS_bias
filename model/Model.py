@@ -276,20 +276,18 @@ class Decoder(nn.Module):
         self.model_params = model_params
         embedding_dim = self.model_params['embedding_dim']
 
-        hyper_input_dim = 13
-        hyper_hidden_embd_dim = 256
-        self.embd_dim = hyper_input_dim  
-        self.hyper_output_dim = 5 * self.embd_dim
+        self.problem_rep_dim = self.model_params.get('problem_rep_dim', 13)
+        self.decoder_conditioning = self.model_params.get('decoder_conditioning', 'wdad')
+        if self.decoder_conditioning not in ['hyper', 'wdad']:
+            raise ValueError(
+                "decoder_conditioning must be either 'hyper' or 'wdad', "
+                f"but got: {self.decoder_conditioning}"
+            )
 
-        self.hyper_fc1 = nn.Linear(hyper_input_dim, hyper_hidden_embd_dim, bias=True)  # problem_type_num -> 256
-        self.hyper_fc2 = nn.Linear(hyper_hidden_embd_dim, hyper_hidden_embd_dim, bias=True)  # 256->256
-        self.hyper_fc3 = nn.Linear(hyper_hidden_embd_dim, self.hyper_output_dim, bias=True)  # 256-> 45
-
-        self.hyper_Wq_first = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
-        self.hyper_Wq_last = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
-        self.hyper_Wk = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
-        self.hyper_Wv = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
-        self.hyper_Wc = nn.Linear(self.embd_dim, 1 * embedding_dim, bias=False)  # constraints embedding
+        if self.decoder_conditioning == 'hyper':
+            self._init_hyper_conditioning(embedding_dim)
+        else:
+            self._init_wdad_conditioning(embedding_dim)
 
         self.Wq_first_para = None
         self.Wq_last_para = None
@@ -308,9 +306,73 @@ class Decoder(nn.Module):
         self.alpha_com = None  # adaptation bias for compatibility
         self.logit_clipping = self.model_params['logit_clipping']
 
-    def assign(self, problem_representation):  # assign->pre_forward->forward
-        embedding_dim = self.model_params['embedding_dim']
+    def _init_hyper_conditioning(self, embedding_dim):
+        hyper_input_dim = self.problem_rep_dim
+        hyper_hidden_embd_dim = 256
+        self.embd_dim = hyper_input_dim
+        self.hyper_output_dim = 5 * self.embd_dim
 
+        self.hyper_fc1 = nn.Linear(hyper_input_dim, hyper_hidden_embd_dim, bias=True)  # problem_type_num -> 256
+        self.hyper_fc2 = nn.Linear(hyper_hidden_embd_dim, hyper_hidden_embd_dim, bias=True)  # 256->256
+        self.hyper_fc3 = nn.Linear(hyper_hidden_embd_dim, self.hyper_output_dim, bias=True)  # 256-> 65
+
+        self.hyper_Wq_first = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
+        self.hyper_Wq_last = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
+        self.hyper_Wk = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
+        self.hyper_Wv = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
+        self.hyper_Wc = nn.Linear(self.embd_dim, 1 * embedding_dim, bias=False)  # constraints embedding
+
+    def _init_wdad_conditioning(self, embedding_dim):
+        # WDAD: a shared decoder backbone plus independent attribute adapters. Active
+        # problem attributes contribute by mean pooling their adapter weights, avoiding
+        # a coupled hypernetwork mapping for unseen attribute combinations.
+        self.Wq_first_base = nn.Parameter(torch.empty(embedding_dim, embedding_dim))
+        self.Wq_last_base = nn.Parameter(torch.empty(embedding_dim, embedding_dim))
+        self.Wk_base = nn.Parameter(torch.empty(embedding_dim, embedding_dim))
+        self.Wv_base = nn.Parameter(torch.empty(embedding_dim, embedding_dim))
+        self.Wc_base = nn.Parameter(torch.empty(embedding_dim, 1))
+
+        self.Wq_first_adapters = nn.Parameter(torch.empty(self.problem_rep_dim, embedding_dim, embedding_dim))
+        self.Wq_last_adapters = nn.Parameter(torch.empty(self.problem_rep_dim, embedding_dim, embedding_dim))
+        self.Wk_adapters = nn.Parameter(torch.empty(self.problem_rep_dim, embedding_dim, embedding_dim))
+        self.Wv_adapters = nn.Parameter(torch.empty(self.problem_rep_dim, embedding_dim, embedding_dim))
+        self.Wc_adapters = nn.Parameter(torch.empty(self.problem_rep_dim, embedding_dim, 1))
+
+        self._reset_wdad_parameters()
+
+    def _reset_wdad_parameters(self):
+        for weight in [
+            self.Wq_first_base,
+            self.Wq_last_base,
+            self.Wk_base,
+            self.Wv_base,
+            self.Wc_base,
+        ]:
+            nn.init.xavier_uniform_(weight)
+
+        for adapters in [
+            self.Wq_first_adapters,
+            self.Wq_last_adapters,
+            self.Wk_adapters,
+            self.Wv_adapters,
+            self.Wc_adapters,
+        ]:
+            nn.init.zeros_(adapters)
+
+    def _compose_wdad_weight(self, base_weight, adapter_weights, problem_representation):
+        attributes = problem_representation.reshape(-1).to(device=base_weight.device, dtype=base_weight.dtype)
+        if attributes.numel() != self.problem_rep_dim:
+            raise ValueError(
+                f"problem_representation has {attributes.numel()} dimensions, "
+                f"but decoder expects {self.problem_rep_dim}."
+            )
+
+        active_count = attributes.sum().clamp_min(1.0)
+        adapter_view_shape = (self.problem_rep_dim,) + (1,) * (adapter_weights.dim() - 1)
+        adapter_delta = (adapter_weights * attributes.view(adapter_view_shape)).sum(dim=0) / active_count
+        return base_weight + adapter_delta
+
+    def _assign_hyper(self, problem_representation, embedding_dim):
         hyper_embd = self.hyper_fc1(problem_representation)
         hyper_embd = self.hyper_fc2(hyper_embd)
         mid_embd = self.hyper_fc3(hyper_embd)
@@ -322,6 +384,41 @@ class Decoder(nn.Module):
         self.Wv_para = self.hyper_Wv(mid_embd[3 * self.embd_dim: 4 * self.embd_dim]).reshape(embedding_dim,embedding_dim)
         # Note that F.linear execute calculation in the form of xW^T + b, so we need to transpose the weight matrix.
         self.Wc_para = self.hyper_Wc(mid_embd[4 * self.embd_dim: 5 * self.embd_dim]).reshape(embedding_dim, 1)
+
+    def _assign_wdad(self, problem_representation):
+        self.Wq_first_para = self._compose_wdad_weight(
+            self.Wq_first_base,
+            self.Wq_first_adapters,
+            problem_representation,
+        )
+        self.Wq_last_para = self._compose_wdad_weight(
+            self.Wq_last_base,
+            self.Wq_last_adapters,
+            problem_representation,
+        )
+        self.Wk_para = self._compose_wdad_weight(
+            self.Wk_base,
+            self.Wk_adapters,
+            problem_representation,
+        )
+        self.Wv_para = self._compose_wdad_weight(
+            self.Wv_base,
+            self.Wv_adapters,
+            problem_representation,
+        )
+        self.Wc_para = self._compose_wdad_weight(
+            self.Wc_base,
+            self.Wc_adapters,
+            problem_representation,
+        )
+
+    def assign(self, problem_representation):  # assign->pre_forward->forward
+        embedding_dim = self.model_params['embedding_dim']
+
+        if self.decoder_conditioning == 'hyper':
+            self._assign_hyper(problem_representation, embedding_dim)
+        else:
+            self._assign_wdad(problem_representation)
 
         self.alpha_attn = self.adaptation_bias_module_attn(problem_representation)
         self.alpha_com = self.adaptation_bias_module_com(problem_representation)
