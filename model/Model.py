@@ -276,7 +276,7 @@ class Decoder(nn.Module):
         self.model_params = model_params
         embedding_dim = self.model_params['embedding_dim']
 
-        hyper_input_dim = self.model_params.get('problem_rep_dim', 2)
+        hyper_input_dim = 13
         hyper_hidden_embd_dim = 256
         self.embd_dim = hyper_input_dim  
         self.hyper_output_dim = 5 * self.embd_dim
