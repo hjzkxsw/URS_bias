@@ -94,10 +94,12 @@ def add_model_arguments(parser):
 
 def add_optimizer_arguments(parser):
     """optimizer parameters"""
-    parser.add_argument("--optimizer_type", type=str, default="AdamW", help="Optimizer type for the model",
-                        choices=['AdamW', 'Adam'])
+    parser.add_argument("--optimizer_type", type=str, default="SGD", help="Optimizer type for the model",
+                        choices=['SGD', 'AdamW', 'Adam'])
     parser.add_argument("--optimizer_lr", type=float, default=1e-4, help="Learning rate for the optimizer")
     parser.add_argument("--weight_decay", type=float, default=1e-6, help="Weight decay for the optimizer")
+    parser.add_argument("--sgd_momentum", type=float, default=0.9, help="Momentum used when --optimizer_type SGD")
+    parser.add_argument("--sgd_nesterov", action="store_true", help="Use Nesterov momentum when --optimizer_type SGD")
 
 
 def obtain_all_hyperparameters(parser):

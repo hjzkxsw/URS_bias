@@ -70,12 +70,19 @@ if __name__ == "__main__":
         'eval_type': args.eval_type,
     }
 
+    optimizer_kwargs = {
+        'lr': args.optimizer_lr,
+        'weight_decay': args.weight_decay,
+    }
+    if args.optimizer_type == 'SGD':
+        optimizer_kwargs.update({
+            'momentum': args.sgd_momentum,
+            'nesterov': args.sgd_nesterov,
+        })
+
     optimizer_params = {
-        'optimizer_type': args.optimizer_type, 
-        'optimizer': {
-            'lr': args.optimizer_lr,
-            'weight_decay': args.weight_decay,
-        },
+        'optimizer_type': args.optimizer_type,
+        'optimizer': optimizer_kwargs,
         'lr_decay_epoch': args.lr_decay_epoch,
     }
 

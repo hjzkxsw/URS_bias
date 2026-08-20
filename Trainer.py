@@ -31,7 +31,7 @@ from problem.ProblemRep import get_problem_representations
 from data.DataFinder import DataFinder
 from data.DataReader import get_saved_data
 
-from torch.optim import AdamW, Adam
+from torch.optim import AdamW, Adam, SGD
 
 from utils.utils import *
 from env.mask.mask_registry import mask_registry
@@ -112,7 +112,9 @@ class Trainer:
 
         # Main Components
         self.model = Model(**self.model_params)
-        if self.optimizer_params['optimizer_type'] == 'AdamW':
+        if self.optimizer_params['optimizer_type'] == 'SGD':
+            self.optimizer = SGD(self.model.parameters(), **self.optimizer_params['optimizer'])
+        elif self.optimizer_params['optimizer_type'] == 'AdamW':
             self.optimizer = AdamW(self.model.parameters(), **self.optimizer_params['optimizer'])
         elif self.optimizer_params['optimizer_type'] == 'Adam':
             self.optimizer = Adam(self.model.parameters(), **self.optimizer_params['optimizer'])
