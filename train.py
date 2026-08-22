@@ -28,7 +28,7 @@ from datetime import datetime
 
 import logging
 from utils.utils import *
-from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM
+from problem.ProblemRep import ENCODER_IA3_REPRESENTATION_DIM, PROBLEM_REPRESENTATION_DIM
 from problem.ProblemSet import ProblemSet
 
 from args import obtain_all_hyperparameters
@@ -70,6 +70,7 @@ if __name__ == "__main__":
         'demand_max1': not args.no_demand_max1,
         'eval_type': args.eval_type,
         'problem_rep_dim': PROBLEM_REPRESENTATION_DIM,
+        'ia3_problem_rep_dim': ENCODER_IA3_REPRESENTATION_DIM,
     }
 
     optimizer_params = {

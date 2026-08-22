@@ -25,7 +25,7 @@ import numpy as np
 import torch
 from torch import nn, Tensor
 import torch.nn.functional as F
-from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM
+from problem.ProblemRep import ENCODER_IA3_REPRESENTATION_DIM, PROBLEM_REPRESENTATION_DIM
 from problem.ProblemSet import ProblemSet
 
 def get_encoding(encoded_nodes, node_index_to_pick):
@@ -217,7 +217,7 @@ class Feed_Forward_Module(nn.Module):
 class ConstraintIA3Module(nn.Module):
     def __init__(self, output_dim, **model_params):
         super().__init__()
-        problem_rep_dim = model_params.get('problem_rep_dim', PROBLEM_REPRESENTATION_DIM)
+        problem_rep_dim = model_params.get('ia3_problem_rep_dim', ENCODER_IA3_REPRESENTATION_DIM)
         self.delta = nn.Parameter(torch.zeros(problem_rep_dim, output_dim))
 
     def forward(self, problem_representation):

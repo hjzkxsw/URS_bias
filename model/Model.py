@@ -20,7 +20,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from model.Model_LIB import *
-from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM
+from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM, get_encoder_ia3_problem_representation
 from problem.ProblemSet import ProblemSet
 
 class Model(nn.Module):
@@ -88,11 +88,15 @@ class Model(nn.Module):
 
         init_emb = position_embedded + attribute_embedded + node_type_embedded
         # shape: (batch, problem, embedding)
+        encoder_ia3_problem_representation = problem_representation.new_tensor(
+            get_encoder_ia3_problem_representation(problem_name)
+        )
         self.encoded_nodes = self.encoder(init_emb,
                                           negative_scale_dist,
                                           negative_scale_dist_transpose,
                                           negative_scale_relation,
-                                          problem_representation)
+                                          problem_representation,
+                                          encoder_ia3_problem_representation)
         # shape: (batch, problem, embedding_dim)
         self.decoder.set_kv(self.encoded_nodes)
 
@@ -176,14 +180,14 @@ class Encoder(nn.Module):
 
         self.layers = nn.ModuleList([EncoderLayer(**model_params) for _ in range(self.encoder_layer_num)])
 
-    def forward(self, init_emb,negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation):
+    def forward(self, init_emb,negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_ia3_problem_representation):
         # col_emb.shape: (batch, col_cnt, embedding)
         # row_emb.shape: (batch, row_cnt, embedding)
         # dist.shape: (batch, row_cnt, col_cnt)
 
         out = init_emb
         for layer in self.layers:
-            out = layer(out,negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation)
+            out = layer(out,negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_ia3_problem_representation)
 
         return out
 
@@ -227,15 +231,15 @@ class EncoderLayer(nn.Module):
         self.feed_forward = Feed_Forward_Module(**model_params)
         self.add_n_normalization_2 = AddAndInstanceNormalization(**model_params)
 
-    def forward(self, input_emb, negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation):
+    def forward(self, input_emb, negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_ia3_problem_representation):
         # input_emb.shape: (batch, problem, embedding)
         # cost_mat.shape: (batch, problem, problem)
 
         # row, standard distance
         ########################################################
         q_row = self.Wq_row(input_emb)
-        k_row = self.Wk_row(input_emb) * self.ia3_k_row(problem_representation)
-        v_row = self.Wv_row(input_emb) * self.ia3_v_row(problem_representation)
+        k_row = self.Wk_row(input_emb) * self.ia3_k_row(encoder_ia3_problem_representation)
+        v_row = self.Wv_row(input_emb) * self.ia3_v_row(encoder_ia3_problem_representation)
         # shape: (batch, problem, embedding_dim)
         self.alpha_attn_row = self.adaptation_bias_module_row(problem_representation)
         alpha_adaptation_bias_attn_row = self.alpha_attn_row * negative_scale_dist
@@ -245,8 +249,8 @@ class EncoderLayer(nn.Module):
         # column, distance transpose
         #########################################################
         q_col = self.Wq_col(input_emb)
-        k_col = self.Wk_col(input_emb) * self.ia3_k_col(problem_representation)
-        v_col = self.Wv_col(input_emb) * self.ia3_v_col(problem_representation)
+        k_col = self.Wk_col(input_emb) * self.ia3_k_col(encoder_ia3_problem_representation)
+        v_col = self.Wv_col(input_emb) * self.ia3_v_col(encoder_ia3_problem_representation)
         # shape: (batch, problem, embedding_dim)
         self.alpha_attn_col = self.adaptation_bias_module_col(problem_representation)
         alpha_adaptation_bias_attn_col = self.alpha_attn_col * negative_scale_dist_transpose
@@ -255,8 +259,8 @@ class EncoderLayer(nn.Module):
 
         if negative_scale_relation is not None:
             q_relation = self.Wq_relation(input_emb)
-            k_relation = self.Wk_relation(input_emb) * self.ia3_k_relation(problem_representation)
-            v_relation = self.Wv_relation(input_emb) * self.ia3_v_relation(problem_representation)
+            k_relation = self.Wk_relation(input_emb) * self.ia3_k_relation(encoder_ia3_problem_representation)
+            v_relation = self.Wv_relation(input_emb) * self.ia3_v_relation(encoder_ia3_problem_representation)
             # shape: (batch, problem, embedding_dim)
             self.alpha_attn_relation = self.adaptation_bias_module_relation(problem_representation)
             alpha_adaptation_bias_attn_relation = self.alpha_attn_relation * negative_scale_relation #
@@ -269,7 +273,7 @@ class EncoderLayer(nn.Module):
         # shape: (batch, problem, embedding)
 
         out1 = self.add_n_normalization_1(input_emb, out_attn)
-        out2 = self.feed_forward(out1, self.ia3_ff(problem_representation))
+        out2 = self.feed_forward(out1, self.ia3_ff(encoder_ia3_problem_representation))
         out3 = self.add_n_normalization_2(out1, out2)
 
         return out3
