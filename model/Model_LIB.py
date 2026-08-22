@@ -25,6 +25,7 @@ import numpy as np
 import torch
 from torch import nn, Tensor
 import torch.nn.functional as F
+from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM
 from problem.ProblemSet import ProblemSet
 
 def get_encoding(encoded_nodes, node_index_to_pick):
@@ -204,10 +205,26 @@ class Feed_Forward_Module(nn.Module):
         self.W1 = nn.Linear(embedding_dim, ff_hidden_dim)
         self.W2 = nn.Linear(ff_hidden_dim, embedding_dim)
 
-    def forward(self, input1):
+    def forward(self, input1, ia3_scale=None):
         # input.shape: (batch, problem, embedding)
+        hidden = F.relu(self.W1(input1))
+        if ia3_scale is not None:
+            hidden = hidden * ia3_scale
 
-        return self.W2(F.relu(self.W1(input1)))
+        return self.W2(hidden)
+
+
+class ConstraintIA3Module(nn.Module):
+    def __init__(self, output_dim, **model_params):
+        super().__init__()
+        problem_rep_dim = model_params.get('problem_rep_dim', PROBLEM_REPRESENTATION_DIM)
+        self.delta = nn.Parameter(torch.zeros(problem_rep_dim, output_dim))
+
+    def forward(self, problem_representation):
+        scale = 1.0 + problem_representation.to(self.delta.dtype) @ self.delta
+        if scale.dim() == 2:
+            scale = scale.unsqueeze(-2)
+        return scale
 
 def unified_node_position_construction(problems, problem_name):
     batch_size = problems.size(0)
@@ -297,11 +314,12 @@ class Adaptation_Bias_Module(nn.Module):
     def __init__(self, **model_params):
         super().__init__()
         embedding_dim = model_params['embedding_dim']
-        self.W1 = nn.Linear(13, embedding_dim)
+        problem_rep_dim = model_params.get('problem_rep_dim', PROBLEM_REPRESENTATION_DIM)
+        self.W1 = nn.Linear(problem_rep_dim, embedding_dim)
         self.W2 = nn.Linear(embedding_dim, 1)
 
     def forward(self, problem_representation):
-        # input.shape: (8,)
+        # input.shape: (problem_rep_dim,)
         # bias >= 1, because we find it is helpful for obtaining better coverage behavior in our experiments.
         return F.relu(self.W2(self.W1(problem_representation)))
 

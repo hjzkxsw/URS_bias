@@ -20,6 +20,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from model.Model_LIB import *
+from problem.ProblemRep import PROBLEM_REPRESENTATION_DIM
 from problem.ProblemSet import ProblemSet
 
 class Model(nn.Module):
@@ -208,6 +209,14 @@ class EncoderLayer(nn.Module):
         self.adaptation_bias_module_col = Adaptation_Bias_Module(**model_params)
         self.adaptation_bias_module_relation = Adaptation_Bias_Module(**model_params)
 
+        self.ia3_k_row = ConstraintIA3Module(embedding_dim, **model_params)
+        self.ia3_v_row = ConstraintIA3Module(embedding_dim, **model_params)
+        self.ia3_k_col = ConstraintIA3Module(embedding_dim, **model_params)
+        self.ia3_v_col = ConstraintIA3Module(embedding_dim, **model_params)
+        self.ia3_k_relation = ConstraintIA3Module(embedding_dim, **model_params)
+        self.ia3_v_relation = ConstraintIA3Module(embedding_dim, **model_params)
+        self.ia3_ff = ConstraintIA3Module(self.model_params['ff_hidden_dim'], **model_params)
+
         self.row_col_relation_combine = nn.Linear(3 * embedding_dim, embedding_dim, bias=False)
 
         self.alpha_attn_row = None  # adaptation bias for attention
@@ -225,8 +234,8 @@ class EncoderLayer(nn.Module):
         # row, standard distance
         ########################################################
         q_row = self.Wq_row(input_emb)
-        k_row = self.Wk_row(input_emb)
-        v_row = self.Wv_row(input_emb)
+        k_row = self.Wk_row(input_emb) * self.ia3_k_row(problem_representation)
+        v_row = self.Wv_row(input_emb) * self.ia3_v_row(problem_representation)
         # shape: (batch, problem, embedding_dim)
         self.alpha_attn_row = self.adaptation_bias_module_row(problem_representation)
         alpha_adaptation_bias_attn_row = self.alpha_attn_row * negative_scale_dist
@@ -236,8 +245,8 @@ class EncoderLayer(nn.Module):
         # column, distance transpose
         #########################################################
         q_col = self.Wq_col(input_emb)
-        k_col = self.Wk_col(input_emb)
-        v_col = self.Wv_col(input_emb)
+        k_col = self.Wk_col(input_emb) * self.ia3_k_col(problem_representation)
+        v_col = self.Wv_col(input_emb) * self.ia3_v_col(problem_representation)
         # shape: (batch, problem, embedding_dim)
         self.alpha_attn_col = self.adaptation_bias_module_col(problem_representation)
         alpha_adaptation_bias_attn_col = self.alpha_attn_col * negative_scale_dist_transpose
@@ -246,8 +255,8 @@ class EncoderLayer(nn.Module):
 
         if negative_scale_relation is not None:
             q_relation = self.Wq_relation(input_emb)
-            k_relation = self.Wk_relation(input_emb)
-            v_relation = self.Wv_relation(input_emb)
+            k_relation = self.Wk_relation(input_emb) * self.ia3_k_relation(problem_representation)
+            v_relation = self.Wv_relation(input_emb) * self.ia3_v_relation(problem_representation)
             # shape: (batch, problem, embedding_dim)
             self.alpha_attn_relation = self.adaptation_bias_module_relation(problem_representation)
             alpha_adaptation_bias_attn_relation = self.alpha_attn_relation * negative_scale_relation #
@@ -260,7 +269,7 @@ class EncoderLayer(nn.Module):
         # shape: (batch, problem, embedding)
 
         out1 = self.add_n_normalization_1(input_emb, out_attn)
-        out2 = self.feed_forward(out1)
+        out2 = self.feed_forward(out1, self.ia3_ff(problem_representation))
         out3 = self.add_n_normalization_2(out1, out2)
 
         return out3
@@ -276,14 +285,14 @@ class Decoder(nn.Module):
         self.model_params = model_params
         embedding_dim = self.model_params['embedding_dim']
 
-        hyper_input_dim = 13
+        hyper_input_dim = self.model_params.get('problem_rep_dim', PROBLEM_REPRESENTATION_DIM)
         hyper_hidden_embd_dim = 256
-        self.embd_dim = hyper_input_dim  
+        self.embd_dim = hyper_input_dim
         self.hyper_output_dim = 5 * self.embd_dim
 
         self.hyper_fc1 = nn.Linear(hyper_input_dim, hyper_hidden_embd_dim, bias=True)  # problem_type_num -> 256
         self.hyper_fc2 = nn.Linear(hyper_hidden_embd_dim, hyper_hidden_embd_dim, bias=True)  # 256->256
-        self.hyper_fc3 = nn.Linear(hyper_hidden_embd_dim, self.hyper_output_dim, bias=True)  # 256-> 45
+        self.hyper_fc3 = nn.Linear(hyper_hidden_embd_dim, self.hyper_output_dim, bias=True)
 
         self.hyper_Wq_first = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
         self.hyper_Wq_last = nn.Linear(self.embd_dim, embedding_dim * embedding_dim, bias=False)
