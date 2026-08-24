@@ -17,6 +17,29 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 from .ProblemSet import ProblemSet
 
+
+ENCODER_ADAPTER_REPRESENTATION_FEATURES = (
+    "asymmetric",
+    "multi_path",
+)
+ENCODER_ADAPTER_REPRESENTATION_DIM = len(ENCODER_ADAPTER_REPRESENTATION_FEATURES)
+
+
+def is_asymmetric_problem(problem_name):
+    return problem_name.startswith("a")
+
+
+def is_multi_path_problem(problem_name):
+    return "cvrp" in problem_name
+
+
+def get_encoder_adapter_problem_representation(problem_name):
+    return [
+        int(is_asymmetric_problem(problem_name)),
+        int(is_multi_path_problem(problem_name)),
+    ]
+
+
 def get_problem_representations():
     """
     Generates and returns a dictionary of feature representations for various VRP variants.

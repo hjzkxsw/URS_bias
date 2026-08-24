@@ -25,6 +25,7 @@ import numpy as np
 import torch
 from torch import nn, Tensor
 import torch.nn.functional as F
+from problem.ProblemRep import ENCODER_ADAPTER_REPRESENTATION_DIM
 from problem.ProblemSet import ProblemSet
 
 def get_encoding(encoded_nodes, node_index_to_pick):
@@ -208,6 +209,35 @@ class Feed_Forward_Module(nn.Module):
         # input.shape: (batch, problem, embedding)
 
         return self.W2(F.relu(self.W1(input1)))
+
+
+class ConstraintAdapterModule(nn.Module):
+    def __init__(self, **model_params):
+        super().__init__()
+        embedding_dim = model_params['embedding_dim']
+        adapter_rep_dim = model_params.get('encoder_adapter_rep_dim', ENCODER_ADAPTER_REPRESENTATION_DIM)
+        bottleneck_dim = model_params.get('constraint_adapter_hidden_dim', max(1, embedding_dim // 8))
+
+        self.down = nn.Parameter(torch.empty(adapter_rep_dim, bottleneck_dim, embedding_dim))
+        self.up = nn.Parameter(torch.zeros(adapter_rep_dim, embedding_dim, bottleneck_dim))
+        self.alpha = nn.Parameter(torch.ones(adapter_rep_dim))
+        nn.init.xavier_uniform_(self.down)
+
+    def forward(self, input1, adapter_problem_representation):
+        # input1.shape: (batch, problem, embedding)
+        hidden = torch.einsum('bne,cre->bcnr', input1, self.down)
+        hidden = F.relu(hidden)
+        adapter_out = torch.einsum('bcnr,cer->bcne', hidden, self.up)
+
+        active_factors = adapter_problem_representation.to(device=input1.device, dtype=input1.dtype)
+        if active_factors.dim() == 1:
+            weights = active_factors * self.alpha.to(input1.dtype)
+            normalizer = torch.sqrt(active_factors.sum().clamp_min(1.0))
+            return (adapter_out * weights.view(1, -1, 1, 1)).sum(dim=1) / normalizer
+
+        weights = active_factors * self.alpha.to(input1.dtype).unsqueeze(0)
+        normalizer = torch.sqrt(active_factors.sum(dim=-1).clamp_min(1.0)).view(-1, 1, 1)
+        return (adapter_out * weights[:, :, None, None]).sum(dim=1) / normalizer
 
 def unified_node_position_construction(problems, problem_name):
     batch_size = problems.size(0)
