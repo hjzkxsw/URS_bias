@@ -18,11 +18,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 from .ProblemSet import ProblemSet
 
 
-ENCODER_FFN_LORA_REPRESENTATION_FEATURES = (
+ENCODER_RESIDUAL_NORM_REPRESENTATION_FEATURES = (
     "asymmetric",
     "multi_path",
 )
-ENCODER_FFN_LORA_REPRESENTATION_DIM = len(ENCODER_FFN_LORA_REPRESENTATION_FEATURES)
+ENCODER_RESIDUAL_NORM_REPRESENTATION_DIM = len(ENCODER_RESIDUAL_NORM_REPRESENTATION_FEATURES)
 
 
 def is_asymmetric_problem(problem_name):
@@ -33,7 +33,7 @@ def is_multi_path_problem(problem_name):
     return "cvrp" in problem_name
 
 
-def get_encoder_ffn_lora_problem_representation(problem_name):
+def get_encoder_residual_norm_problem_representation(problem_name):
     return [
         int(is_asymmetric_problem(problem_name)),
         int(is_multi_path_problem(problem_name)),

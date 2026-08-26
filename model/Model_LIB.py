@@ -25,7 +25,7 @@ import numpy as np
 import torch
 from torch import nn, Tensor
 import torch.nn.functional as F
-from problem.ProblemRep import ENCODER_FFN_LORA_REPRESENTATION_DIM
+from problem.ProblemRep import ENCODER_RESIDUAL_NORM_REPRESENTATION_DIM
 from problem.ProblemSet import ProblemSet
 
 def get_encoding(encoded_nodes, node_index_to_pick):
@@ -196,26 +196,36 @@ class AddAndInstanceNormalization(nn.Module):
         return back_trans
 
 
-class ProblemConditionedLoRALinear(nn.Module):
-    def __init__(self, in_features, out_features, rank, alpha, problem_rep_dim):
+class ProblemConditionedAddAndInstanceNormalization(nn.Module):
+    def __init__(self, **model_params):
         super().__init__()
-        if rank <= 0:
-            raise ValueError(f"LoRA rank must be positive, got {rank}")
+        embedding_dim = model_params['embedding_dim']
+        residual_norm_rep_dim = model_params.get(
+            'encoder_residual_norm_rep_dim',
+            ENCODER_RESIDUAL_NORM_REPRESENTATION_DIM,
+        )
 
-        self.scaling = alpha / rank
-        self.lora_a = nn.Parameter(torch.empty(problem_rep_dim, rank, in_features))
-        self.lora_b = nn.Parameter(torch.zeros(problem_rep_dim, out_features, rank))
-        nn.init.kaiming_uniform_(self.lora_a, a=math.sqrt(5))
+        self.norm = nn.InstanceNorm1d(embedding_dim, affine=True, track_running_stats=False)
+        self.delta = nn.Parameter(torch.zeros(residual_norm_rep_dim, 3 * embedding_dim))
 
-    def forward(self, input1, lora_problem_representation):
-        active_factors = lora_problem_representation.to(device=input1.device, dtype=input1.dtype)
-        hidden = torch.einsum('bni,cri->bcnr', input1, self.lora_a)
-        lora_out = torch.einsum('bcnr,cor->bcno', hidden, self.lora_b)
+    def forward(self, input1, input2, residual_norm_problem_representation):
+        # input shape: (batch, problem, embedding)
+        active_factors = residual_norm_problem_representation.to(device=input1.device, dtype=input1.dtype)
+        modulation = active_factors @ self.delta.to(dtype=input1.dtype)
+        shift, scale, residual_gate_delta = modulation.chunk(3, dim=-1)
 
-        if active_factors.dim() == 1:
-            return self.scaling * (lora_out * active_factors.view(1, -1, 1, 1)).sum(dim=1)
+        if modulation.dim() == 1:
+            shift = shift.view(1, 1, -1)
+            scale = scale.view(1, 1, -1)
+            residual_gate_delta = residual_gate_delta.view(1, 1, -1)
+        else:
+            shift = shift[:, None, :]
+            scale = scale[:, None, :]
+            residual_gate_delta = residual_gate_delta[:, None, :]
 
-        return self.scaling * (lora_out * active_factors[:, :, None, None]).sum(dim=1)
+        added = input1 + input2 * (1.0 + residual_gate_delta)
+        normalized = self.norm(added.transpose(1, 2)).transpose(1, 2)
+        return normalized * (1.0 + scale) + shift
 
 
 class Feed_Forward_Module(nn.Module):
@@ -223,39 +233,14 @@ class Feed_Forward_Module(nn.Module):
         super().__init__()
         embedding_dim = model_params['embedding_dim']
         ff_hidden_dim = model_params['ff_hidden_dim']
-        lora_rank = model_params.get('ffn_lora_rank', 8)
-        lora_alpha = model_params.get('ffn_lora_alpha', 16)
-        lora_rep_dim = model_params.get('encoder_ffn_lora_rep_dim', ENCODER_FFN_LORA_REPRESENTATION_DIM)
 
         self.W1 = nn.Linear(embedding_dim, ff_hidden_dim)
         self.W2 = nn.Linear(ff_hidden_dim, embedding_dim)
-        self.lora_w1 = ProblemConditionedLoRALinear(
-            embedding_dim,
-            ff_hidden_dim,
-            rank=lora_rank,
-            alpha=lora_alpha,
-            problem_rep_dim=lora_rep_dim,
-        )
-        self.lora_w2 = ProblemConditionedLoRALinear(
-            ff_hidden_dim,
-            embedding_dim,
-            rank=lora_rank,
-            alpha=lora_alpha,
-            problem_rep_dim=lora_rep_dim,
-        )
 
-    def forward(self, input1, ffn_lora_problem_representation=None):
+    def forward(self, input1):
         # input.shape: (batch, problem, embedding)
-        hidden_pre_activation = self.W1(input1)
-        if ffn_lora_problem_representation is not None:
-            hidden_pre_activation = hidden_pre_activation + self.lora_w1(input1, ffn_lora_problem_representation)
 
-        hidden = F.relu(hidden_pre_activation)
-        output = self.W2(hidden)
-        if ffn_lora_problem_representation is not None:
-            output = output + self.lora_w2(hidden, ffn_lora_problem_representation)
-
-        return output
+        return self.W2(F.relu(self.W1(input1)))
 
 def unified_node_position_construction(problems, problem_name):
     batch_size = problems.size(0)

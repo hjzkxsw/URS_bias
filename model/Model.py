@@ -20,7 +20,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from model.Model_LIB import *
-from problem.ProblemRep import get_encoder_ffn_lora_problem_representation
+from problem.ProblemRep import get_encoder_residual_norm_problem_representation
 from problem.ProblemSet import ProblemSet
 
 class Model(nn.Module):
@@ -88,15 +88,15 @@ class Model(nn.Module):
 
         init_emb = position_embedded + attribute_embedded + node_type_embedded
         # shape: (batch, problem, embedding)
-        encoder_ffn_lora_problem_representation = problem_representation.new_tensor(
-            get_encoder_ffn_lora_problem_representation(problem_name)
+        encoder_residual_norm_problem_representation = problem_representation.new_tensor(
+            get_encoder_residual_norm_problem_representation(problem_name)
         )
         self.encoded_nodes = self.encoder(init_emb,
                                           negative_scale_dist,
                                           negative_scale_dist_transpose,
                                           negative_scale_relation,
                                           problem_representation,
-                                          encoder_ffn_lora_problem_representation)
+                                          encoder_residual_norm_problem_representation)
         # shape: (batch, problem, embedding_dim)
         self.decoder.set_kv(self.encoded_nodes)
 
@@ -180,14 +180,14 @@ class Encoder(nn.Module):
 
         self.layers = nn.ModuleList([EncoderLayer(**model_params) for _ in range(self.encoder_layer_num)])
 
-    def forward(self, init_emb,negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_ffn_lora_problem_representation):
+    def forward(self, init_emb,negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_residual_norm_problem_representation):
         # col_emb.shape: (batch, col_cnt, embedding)
         # row_emb.shape: (batch, row_cnt, embedding)
         # dist.shape: (batch, row_cnt, col_cnt)
 
         out = init_emb
         for layer in self.layers:
-            out = layer(out,negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_ffn_lora_problem_representation)
+            out = layer(out,negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_residual_norm_problem_representation)
 
         return out
 
@@ -219,11 +219,11 @@ class EncoderLayer(nn.Module):
         self.alpha_attn_col = None  # adaptation bias for attention
         self.alpha_attn_relation = None  # adaptation bias for attention
 
-        self.add_n_normalization_1 = AddAndInstanceNormalization(**model_params)
+        self.add_n_normalization_1 = ProblemConditionedAddAndInstanceNormalization(**model_params)
         self.feed_forward = Feed_Forward_Module(**model_params)
-        self.add_n_normalization_2 = AddAndInstanceNormalization(**model_params)
+        self.add_n_normalization_2 = ProblemConditionedAddAndInstanceNormalization(**model_params)
 
-    def forward(self, input_emb, negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_ffn_lora_problem_representation):
+    def forward(self, input_emb, negative_scale_dist, negative_scale_dist_transpose,negative_scale_relation,problem_representation,encoder_residual_norm_problem_representation):
         # input_emb.shape: (batch, problem, embedding)
         # cost_mat.shape: (batch, problem, problem)
 
@@ -264,9 +264,9 @@ class EncoderLayer(nn.Module):
         out_attn = self.row_col_relation_combine(torch.cat([out_attn_row, out_attn_col,out_attn_relation], dim=-1))
         # shape: (batch, problem, embedding)
 
-        out1 = self.add_n_normalization_1(input_emb, out_attn)
-        out2 = self.feed_forward(out1, encoder_ffn_lora_problem_representation)
-        out3 = self.add_n_normalization_2(out1, out2)
+        out1 = self.add_n_normalization_1(input_emb, out_attn, encoder_residual_norm_problem_representation)
+        out2 = self.feed_forward(out1)
+        out3 = self.add_n_normalization_2(out1, out2, encoder_residual_norm_problem_representation)
 
         return out3
         # shape: (batch, problem, embedding)
